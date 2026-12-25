@@ -1,0 +1,2 @@
+const { contextBridge, ipcRenderer: ipc } = require('electron');
+contextBridge.exposeInMainWorld('afterimageLauncher', { state: () => ipc.sendSync('state'), on: f => { const g = (_, s) => f(s); ipc.on('state', g); return () => ipc.off('state', g); }, ask: f => { const g = (_, w) => f(w); ipc.on('ask', g); return () => ipc.off('ask', g); }, do: (what, ...a) => ipc.invoke('do', what, ...a) });

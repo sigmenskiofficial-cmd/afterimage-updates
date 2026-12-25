@@ -1,0 +1,46 @@
+// The folder the game is installed in, and how files get there. Nothing is ever deleted that is not on the game's own list.
+const fs = require('node:fs'), fsp = fs.promises, path = require('node:path'), crypto = require('node:crypto'); const { parse } = require(path.join(globalThis.afterimageUpdates?.app ?? __dirname, 'updates.cjs'));
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', txt: 'text/plain; charset=utf-8', webp: 'image/webp', png: 'image/png', svg: 'image/svg+xml', mp3: 'audio/mpeg', woff2: 'font/woff2' };
+/** app://game/… for a window. @param of where a file lies, or null */
+const serve = of => async r => {
+  let p; try { p = path.posix.normalize(decodeURIComponent(new URL(r.url).pathname)).slice(1); } catch { return new Response('', { status: 400 }); } if (!p || p.startsWith('..') || /[\\:]/.test(p)) return new Response('', { status: 403 }); const at = of(p); if (!at) return new Response('', { status: 404 });
+  try { const q = await require('electron').net.fetch(require('node:url').pathToFileURL(at).toString()); /* what was fetched is named after what it adds up to, so its kind has to be said */ return new Response(q.body, { status: q.status, headers: { 'content-type': TYPES[path.extname(p).slice(1)] ?? 'application/octet-stream', 'cache-control': 'no-cache' } }); } catch { return new Response('', { status: 404 }); }
+};
+const total = m => [...m.files.values()].reduce((a, f) => a + f.size, 0);
+class Place {
+  /** @param dir the folder @param of where each file of today's version lies */
+  constructor(dir, of) { this.dir = dir; this.of = of; }
+  get list() { try { return this.dir ? parse(fs.readFileSync(path.join(this.dir, 'files.txt'), 'utf8')) : null; } catch { return null; } }
+  get version() { return this.list?.version ?? ''; }
+  file(p) { return path.join(this.dir, p); }
+  static async sum(f, on, gate) { const h = crypto.createHash('sha256'); for await (const b of fs.createReadStream(f, { highWaterMark: 1 << 20 })) { h.update(b); on?.(b.length); if (gate) await gate(); } return h.digest('hex'); }
+  /** brings the folder to version m. check: looks at every byte, not only at the list. on(done, all). gate: waits while paused, throws when cancelled. Returns how many files it had to write */
+  async sync(m, { check = false, on = () => {}, gate } = {}) {
+    const had = this.list, all = total(m); let done = 0, wrote = 0; await fsp.mkdir(this.dir, { recursive: true });
+    for (const [p, f] of m.files) {
+      const to = this.file(p), from = done; let good = false; if (gate) await gate(); try { if ((await fsp.stat(to)).size === f.size) good = check || !had ? (await Place.sum(to, n => on((done += n), all), gate)) === f.sha : had.files.get(p)?.sha === f.sha; } catch (x) { if (x.message === 'cancelled') throw x; }
+      if (!good) {
+        done = from; await fsp.mkdir(path.dirname(to), { recursive: true }); const src = this.of(p); if (!src) throw new Error('missing ' + p); const h = crypto.createHash('sha256'), part = to + '.part', out = await fsp.open(part, 'w');
+        try { for await (const b of fs.createReadStream(src, { highWaterMark: 1 << 18 })) { h.update(b); await out.write(b); on((done += b.length), all); if (gate) await gate(); } } catch (x) { await out.close(); await fsp.rm(part, { force: true }); throw x; } await out.close();
+        if (h.digest('hex') !== f.sha) { await fsp.rm(part, { force: true }); throw new Error('broken ' + p); } await fsp.rename(part, to); wrote++;
+      }
+      done = from + f.size; on(done, all);
+    }
+    if (had) for (const p of had.files.keys()) if (!m.files.has(p)) await fsp.rm(this.file(p), { force: true });
+    const t = this.file('files.txt'); await fsp.writeFile(t + '.tmp', ['afterimage 1', 'version ' + m.version, 'shell 1', ...[...m.files].map(([p, f]) => `file ${f.sha} ${f.size} ${p}`), ''].join('\n')); await fsp.rename(t + '.tmp', t); await this.prune(had); return wrote;
+  }
+  /** somebody pressed cancel while it was being installed */
+  async undo(m) { if (this.list) return; for (const [p, f] of m.files) { const t = this.file(p); try { if ((await fsp.stat(t)).size === f.size && (await Place.sum(t)) === f.sha) await fsp.rm(t, { force: true }); } catch { /* it had not come this far */ } } await this.prune(m); }
+  /** folders of the game that are empty now */
+  async prune(m) { if (!m) return; const D = new Set(); for (const p of m.files.keys()) for (let d = path.posix.dirname(p); d !== '.'; d = path.posix.dirname(d)) D.add(d); for (const d of [...D].sort((a, b) => b.length - a.length)) await fsp.rmdir(this.file(d)).catch(() => {}); }
+  /** takes the game away again, and only the game: whatever else somebody has put in there stays */
+  async remove(on = () => {}) { const m = this.list; if (!m) return; let n = 0; for (const p of m.files.keys()) { await fsp.rm(this.file(p), { force: true }); on(++n, m.files.size); } await this.prune(m); await fsp.rm(this.file('files.txt'), { force: true }); await fsp.rmdir(this.dir).catch(() => {}); }
+}
+/** The game keeps a door open while it runs, and the launcher holds on to it. When the game is gone, however it went, so is the door: a note on the disk would stay behind after a crash */
+const net = require('node:net'), door = dir => { const h = crypto.createHash('sha256').update(path.resolve(dir)).digest('hex').slice(0, 16); return process.platform === 'win32' ? '\\\\.\\pipe\\afterimage-' + h : path.join(require('node:os').tmpdir(), 'afterimage-' + h + '.sock'); };
+/** the game: returns what it says before it starts again by itself */
+function host(dir) { const G = new Set(), at = door(dir); if (process.platform !== 'win32') fs.rmSync(at, { force: true }); net.createServer(c => { G.add(c); c.on('error', () => {}); c.on('close', () => G.delete(c)); c.write(process.pid + '\n'); }).on('error', x => console.log('The launcher will not know:', x.message)).listen(at); return () => { for (const c of G) c.write('again\n'); }; }
+/** the launcher: on(number of the process), off(it comes back). The promise is there once it is known whether somebody is home */
+function visit(dir, on, off) { let c = null; return () => c ? c.known : new Promise(ok => { const s = net.connect(door(dir)); let t = '', pid = 0; c = s; s.known = new Promise(r => { s.knew = r; }); void s.known.then(ok); s.setEncoding('utf8'); s.on('data', d => { t += d; if (!pid && /^\d+\n/.test(t)) { pid = parseInt(t); on(pid); s.knew(pid); } }); s.on('error', () => {}); s.on('close', () => { c = null; s.knew(0); if (pid) off(t.includes('again')); }); setTimeout(() => { if (!pid) s.destroy(); }, 1500).unref(); }); }
+
+module.exports = { Place, serve, total, door, host, visit };
