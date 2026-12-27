@@ -1,0 +1,62 @@
+// Afterimage for the desktop. One window. The net is only asked for the songs on the joke page, which YouTube and TikTok play in a frame of their own, and for a newer version of the game. Saves as plain files next to each other so that Steam Cloud can carry them.
+// main.cjs starts this file, or a newer copy of it. APP is the folder of the program, wherever this lies.
+const { app, BrowserWindow, ipcMain, protocol, shell, session } = require('electron');
+const path = require('node:path'), fs = require('node:fs'), { Place, serve, host } = require(path.join(__dirname, 'place.cjs'));
+const up = globalThis.afterimageUpdates, APP = up.app;
+// The launcher says where it has installed the game. Without it (and if that folder has gone) the copy that came with the program is read
+const dirArg = (process.argv.find(a => a.startsWith('--dir=')) ?? '').slice(6), place = dirArg ? new Place(dirArg, p => up.file(p)) : null; let here = false;
+const settle = async () => { here = false; if (!place || !place.version) return; try { await place.sync(up.on || up.base); here = true; } catch (x) { console.error('folder', x.message); } };
+// Never 'disable-direct-composition' here (nor 'in-process-gpu'), whatever the Steam overlay asks for. Without DirectComposition a fullscreen window takes itself away and comes back at every Alt+Tab, about five times each, and Windows 11 writes down a new game in its list for it
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
+const first = app.requestSingleInstanceLock(), tell = first ? host(app.getPath('userData')) : () => {}; if (!first) app.quit();
+
+// ---- saves: %APPDATA%/Afterimage/saves/<key>.sav, written to a temporary file first so that a power cut can never leave half a page
+const dir = () => { const d = path.join(app.getPath('userData'), 'saves'); fs.mkdirSync(d, { recursive: true }); return d; };
+const file = k => path.join(dir(), String(k).replace(/[^\w.-]/g, '_').slice(0, 80) + '.sav');
+ipcMain.on('get', (e, k) => { try { e.returnValue = fs.readFileSync(file(k), 'utf8'); } catch { e.returnValue = null; } });
+ipcMain.on('set', (e, k, v) => { try { const f = file(k); fs.writeFileSync(f + '.tmp', String(v)); fs.renameSync(f + '.tmp', f); e.returnValue = true; } catch (x) { console.error('save failed', x.message); e.returnValue = false; } });
+ipcMain.on('del', (e, k) => { try { fs.rmSync(file(k), { force: true }); } catch {} e.returnValue = true; });
+
+// ---- Steam: optional. Without the client, or outside Steam, the game runs exactly the same.
+let steam = null;
+function startSteam() {
+  try { const f = path.join(APP, 'steam_appid.txt'); const id = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8').trim()) : 0; if (!id) return; steam = require(path.join(APP, 'node_modules/steamworks.js')).init(id); } catch (x) { console.log('Steam is not available:', x.message); }
+}
+ipcMain.on('achieve', (_, id) => { try { if (steam && /^[\w-]{1,64}$/.test(id)) steam.achievement.activate(id); } catch (x) { console.log('achievement', x.message); } });
+
+// ---- a newer version: updates.cjs does the work, the page draws the bar and says when. Nothing about you is sent, only the question
+ipcMain.on('up', (e, what) => {
+  try {
+    if (what === 'start') { void up.start(); e.returnValue = true; } else if (what === 'fine') e.returnValue = up.fine(); else if (what === 'apply') { const how = up.apply(); e.returnValue = how; if (how === 'all') { tell(); app.relaunch(); setTimeout(() => app.exit(0), 60); } else if (how) void settle().then(() => win && win.webContents.reloadIgnoringCache()); } else e.returnValue = up.state();
+  } catch (x) { console.error('update', x.message); e.returnValue = null; }
+});
+
+let win = null;
+ipcMain.on('quit', () => app.quit());
+// A PC that draws without its graphics card has no DirectComposition either. There the window is made as large as it goes and keeps its title bar: a window with a title bar never takes itself away
+let plain = false;
+const drawsPlain = () => process.platform === 'win32' && /^(disabled|unavailable)/.test(app.getGPUFeatureStatus().gpu_compositing ?? '');
+const isFull = () => plain ? win.isMaximized() : win.isFullScreen();
+const setFull = on => { if (!plain) win.setFullScreen(on); else if (on) win.maximize(); else win.unmaximize(); };
+ipcMain.handle('full', (_, on) => { if (!win) return false; if (typeof on === 'boolean') setFull(on); return typeof on === 'boolean' ? on : isFull(); });
+function open() {
+  win = new BrowserWindow({ width: 1280, height: 720, minWidth: 800, minHeight: 480, useContentSize: true, fullscreen: !process.argv.includes('--windowed'), backgroundColor: '#17151c', show: false, autoHideMenuBar: true, icon: path.join(APP, 'icon.png'), title: 'Afterimage',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: true, spellcheck: false } });
+  win.removeMenu(); win.once('ready-to-show', () => { const full = win.isFullScreen(); plain = drawsPlain(); if (plain && full) { win.setFullScreen(false); win.maximize(); } win.show(); });
+  win.webContents.on('before-input-event', (e, i) => { if (i.type !== 'keyDown') return; if (i.key === 'F11' || (i.alt && i.key === 'Enter')) { e.preventDefault(); setFull(!isFull()); } });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://game/')) e.preventDefault(); });
+  win.webContents.on('render-process-gone', (_, d) => { if (d.reason !== 'clean-exit') win.reload(); });
+  win.webContents.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument && d.url.startsWith('app://game/')) up.begin(); });
+  void win.loadURL('app://game/index.html' + (((q => (q.length ? '?' + q.join('&') : ''))([...(process.argv.includes('--qa') ? ['qa'] : []), ...process.argv.filter(a => /^--open=[a-z]+$/.test(a)).map(a => a.slice(2))])))); win.on('closed', () => { win = null; });
+}
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('window-all-closed', () => app.quit());
+app.whenReady().then(async () => {
+  protocol.handle('app', serve(p => (here ? place.file(p) : up.file(p)))); await settle();
+  // Their players want to know which app they are in. A page that comes out of a program has no address to give, so the name of the program is given instead
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://www.youtube-nocookie.com/*', 'https://www.youtube.com/*', 'https://www.tiktok.com/*'] }, (d, cb) => { const h = d.requestHeaders; if (!/^https:/.test(h.Referer ?? '')) h.Referer = 'https://afterimage.tomorrow/'; cb({ requestHeaders: h }); });
+  // The nights are looked round in with the mouse, so the page has to be able to hold on to it. Without 'pointerLock' the cursor stops at the edge of the screen
+  session.defaultSession.setPermissionRequestHandler((_, p, cb) => cb(p === 'fullscreen' || p === 'pointerLock')); startSteam(); open();
+});

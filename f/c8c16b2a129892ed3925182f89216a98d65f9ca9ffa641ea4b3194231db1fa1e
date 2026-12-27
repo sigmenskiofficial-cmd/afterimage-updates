@@ -1,0 +1,301 @@
+{
+ "banners": [
+  {
+   "id": "paper",
+   "bg": "night/door",
+   "at": "70% 45%",
+   "girls": [],
+   "tone": "dark",
+   "tint": "#d6223f",
+   "head": "Under the\nPaper",
+   "sub": "Don’t let her come close.",
+   "tag": "1.16",
+   "do": "news:paper"
+  },
+  {
+   "id": "frames",
+   "bg": "rooftop_evening",
+   "at": "40% 50%",
+   "girls": [["hina", 0.79, 0.95]],
+   "tone": "dark",
+   "tint": "#c52d4a",
+   "head": "Between\nFrames",
+   "sub": "Open the sketchbook.",
+   "tag": "1.14",
+   "do": "news:frames"
+  },
+  {
+   "id": "line",
+   "bg": "clubroom_evening",
+   "at": "50% 50%",
+   "girls": [],
+   "tone": "dark",
+   "tint": "#cd3041",
+   "head": "The Living\nLine",
+   "sub": "Look for the cat.",
+   "tag": "1.13",
+   "do": "news:line"
+  },
+  {
+   "id": "carbon",
+   "bg": "library_rain",
+   "at": "52% 50%",
+   "girls": [],
+   "tone": "dark",
+   "tint": "#267eaa",
+   "head": "The Second\nCopy",
+   "sub": "Where do swallows sleep?",
+   "tag": "1.12",
+   "do": "news:carbon"
+  },
+  {
+   "id": "night",
+   "bg": "night/t4",
+   "at": "62% 34%",
+   "girls": [],
+   "tone": "dark",
+   "tint": "#d6223f",
+   "head": "Don’t let it\nfinish",
+   "sub": "Five nights at school, in first person",
+   "tag": "1.11",
+   "do": "news:night"
+  },
+  {
+   "id": "self",
+   "bg": "station_day",
+   "at": "50% 50%",
+   "girls": [
+    [
+     "akari",
+     0.7,
+     1
+    ],
+    [
+     "hina",
+     0.89,
+     0.86
+    ]
+   ],
+   "tone": "light",
+   "tint": "#d6223f",
+   "head": "It turns its\nown pages",
+   "sub": "It updates itself now",
+   "tag": "Update",
+   "do": "news:auto"
+  },
+  {
+   "id": "cut",
+   "bg": "hinaroom_night",
+   "at": "50% 40%",
+   "girls": [
+    [
+     "yuki",
+     0.76,
+     1.04
+    ]
+   ],
+   "tone": "dark",
+   "tint": "#3c6fc4",
+   "head": "Your song.\nTheir cut.",
+   "sub": "The cutting room is open",
+   "tag": "Secret",
+   "do": "scene:cut"
+  },
+  {
+   "id": "shelf",
+   "bg": "clubroom_evening",
+   "at": "42% 50%",
+   "girls": [
+    [
+     "rika",
+     0.77,
+     1.04
+    ]
+   ],
+   "tone": "dark",
+   "tint": "#7a3fb5",
+   "head": "From every\nside",
+   "sub": "Figures, poses and a hat shop",
+   "tag": "3D",
+   "do": "scene:figures"
+  },
+  {
+   "id": "edits",
+   "bg": "rooftop_day",
+   "at": "50% 40%",
+   "girls": [
+    [
+     "hina",
+     0.75,
+     1.04
+    ]
+   ],
+   "tone": "light",
+   "tint": "#ec6a8f",
+   "head": "Heads will\nbob",
+   "sub": "Three edits, five faces",
+   "tag": "Joke",
+   "do": "scene:joke"
+  }
+ ],
+ "events": [
+  {
+   "id": "paper",
+   "date": "12/27",
+   "title": "1.16   Under the Paper",
+   "text": [
+    "From the end of the corridor she has no face. Don’t let her come close enough to show you.",
+    "The nights are much harder. She is faster, she runs to the last sound she heard, and she remembers where you have hidden. If she bends down to you, stand still and hold your breath.",
+    "On a computer you look round at night with the mouse alone. You don’t have to hold a button any more.",
+    "All 36 drawings in Characters have new figures, with new hair and hands that really hold what they carry.",
+    "Too much? “Softer scares” in the game’s settings keeps the nights easier and milder. Your saves, coins and outfits carry over."
+   ]
+  },
+  {
+   "id": "cover",
+   "date": "12/26",
+   "title": "1.15   A New Cover",
+   "text": [
+    "Open Story, Figures, Edits or Cutting room from the top bar. You can also press 1 through 4 or use the grid to preview each section.",
+    "The launcher now fades between sections and pauses the live background when you open a dialog or start the game. Press F1 to change animation and download settings.",
+    "Your game, saves and outfits carry over. The same launcher handles future updates automatically."
+   ]
+  },
+  {
+   "id": "frames",
+   "date": "12/26",
+   "title": "1.14   Between Frames",
+   "text": [
+    "After you meet someone, open Characters and choose a drawing. Each of the 36 poses now has a full-length illustration in both outfits.",
+    "Try going from Hina’s cake to her victory sign. Watch her elbows, the arc of her sneaker and the way the pleats follow.",
+    "Choose Close-up to see a detail. Choose Full length to see the whole page. Reduce motion goes straight to the finished pose.",
+    "Your story progress, wardrobe and saves carry over."
+   ]
+  },
+  {
+   "id": "line",
+   "date": "12/26",
+   "title": "1.13   The Living Line",
+   "text": [
+    "Hina has a page to show you. Look for the cat in the bottom panel.",
+    "Thirty-two illustrated poses and four ways to think. The girls carry their own props, from the little paper cup to the cinema ticket.",
+    "In the shop, turn the figures to see the light travel through the hair. Try a slow spin, then change direction.",
+    "The launcher is now the club magazine. Use keys 1 to 4 to pick a section, or F1 to open Settings. You can still find the old announcements below."
+   ]
+  },
+  {
+   "id": "carbon",
+   "date": "12/26",
+   "title": "1.12   The Second Copy",
+   "text": [
+    "There’s a swallow on the back of your transfer form. Remember what you draw beside it. In October someone will want to know.",
+    "Start a new reading to follow the whole mystery from April. Look on your desk for the blue copy. All five nights can still be read instead of walked.",
+    "Three new manga pages, a tenth ending and a new illustration for the gallery. Look closely at the cover when you come back.",
+    "The girls have new hand and sleeve movements, and the school has a fresh coat of ink. Your existing saves still open on their original pages."
+   ]
+  },
+  {
+   "id": "night",
+   "date": "12/25",
+   "title": "1.11: it’s a horror game now",
+   "text": [
+    "Five times in the story it’s 3:12 at night, and you’re inside the school. You walk through it yourself, in first person, in ink, with a hand lamp. Somebody in there has everything except a face. She hears you run. She hears you breathe.",
+    "Hide in a locker and hold your breath. What she takes from you at night is missing from somebody in the morning.",
+    "The story around it has been rewritten, there’s a ninth ending, and the title screen is worth watching for a minute. Softer scares are in Settings, and every night can be read instead of played."
+   ]
+  },
+  {
+   "id": "auto",
+   "date": "12/24",
+   "title": "1.10: the game keeps itself up to date",
+   "text": [
+    "From now on you download Afterimage once. The launcher looks for a new version every time it opens, fetches only the files that have changed, checks every one of them, and shows how far it is, from 0 to 100 percent.",
+    "The same bar is on the title screen inside the game, on Windows and on Android. It never interrupts a page you are reading.",
+    "If the line breaks, it goes on where it stopped. If a new version ever refuses to open, the one before it comes back by itself."
+   ]
+  },
+  {
+   "id": "cutting",
+   "date": "12/24",
+   "title": "The cutting room makes edits by itself",
+   "text": [
+    "Pick a song from your computer and one of the girls. The cutting room listens to it, finds the beat, and cuts an edit with zooms, words and light. You can save it as a film.",
+    "In the game it is behind the eye in the logo: poke it five times, or type the word edit on the title screen. From here, choose Cutting room under All parts."
+   ]
+  }
+ ],
+ "notices": [
+  {
+   "id": "keys",
+   "date": "12/25",
+   "title": "How to get through a night",
+   "text": [
+    "Computer: W A S D to walk, the mouse to look, Shift to run, C to crouch, E to use things, Q to hold your breath, F for the lamp, Esc for a break.",
+    "Phone: the left half of the screen walks, the right half looks, and the buttons do the rest.",
+    "She follows sounds. Crouching makes almost none."
+   ]
+  },
+  {
+   "id": "launcher",
+   "date": "12/24",
+   "title": "Your saves stay where they are",
+   "text": [
+    "Installing, updating, moving or repairing the game never touches your saves. They lie in a folder of their own, which the button with the folder on the right opens.",
+    "Uninstalling keeps them, too, unless you say otherwise."
+   ]
+  },
+  {
+   "id": "smart",
+   "date": "12/24",
+   "title": "Windows may ask before the first start",
+   "text": [
+    "The setup is not signed with a bought certificate, so Windows can show a blue window the first time: choose More info, then Run anyway.",
+    "Updates are signed with the game's own key. The launcher refuses any file that does not carry it."
+   ]
+  },
+  {
+   "id": "story",
+   "date": "12/24",
+   "title": "The story can lose somebody",
+   "text": [
+    "If you leave one of the four out for long enough, she notices. Then the others stop noticing her. You can still get her back.",
+    "Nothing outside the game is ever read or changed, whatever they say."
+   ]
+  }
+ ],
+ "news": [
+  {
+   "id": "v110",
+   "date": "12/24",
+   "title": "1.10: it turns its own pages",
+   "text": [
+    "The launcher, and a game that keeps itself up to date from 0 to 100 percent."
+   ]
+  },
+  {
+   "id": "v19",
+   "date": "12/24",
+   "title": "1.9: a beginning that you take part in",
+   "text": [
+    "The first start is a page that opens in an eye. You play with all four before the story begins.",
+    "Also new: Fix my game, which finds and repairs what is broken, and a story that can lose somebody."
+   ]
+  },
+  {
+   "id": "v18",
+   "date": "12/24",
+   "title": "1.8: a logo of our own",
+   "text": [
+    "Two prints of one eye that do not quite line up. It blinks, and it looks at the pointer."
+   ]
+  },
+  {
+   "id": "v17",
+   "date": "12/24",
+   "title": "1.7: the rook, sacrificed",
+   "text": [
+    "The third edit on the joke page, move for move."
+   ]
+  }
+ ]
+}
