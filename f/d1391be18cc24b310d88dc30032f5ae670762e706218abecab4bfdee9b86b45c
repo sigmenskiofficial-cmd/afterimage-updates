@@ -1,0 +1,242 @@
+// The launcher: installs the game where you want it, keeps it up to date, starts it, takes it away again. The page (launcher.html) draws, this file does.
+// Every file of the game is already on the disk when the launcher is (it came with the setup), so installing needs no net. The net is only asked whether there is something newer.
+const { app, BrowserWindow, ipcMain, protocol, shell, dialog, Tray, Menu, nativeImage, screen } = require('electron');
+const path = require('node:path'), fs = require('node:fs'), os = require('node:os'), { spawn } = require('node:child_process');
+const up = globalThis.afterimageUpdates, APP = up.app, WIN = process.platform === 'win32', { Place, serve, total, visit } = require(path.join(__dirname, 'place.cjs')), GAME = path.join(app.getPath('appData'), 'Afterimage'); up.window = true;
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]); app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
+// The single-file edition must keep its extracted runtime until the game exits.
+// Keep launcher preferences separate. The game itself still uses the normal saves.
+const portable = fs.existsSync(path.join(APP, 'portable.txt'));
+if (portable) {
+  const profile = path.join(app.getPath('appData'), 'Afterimage Portable Launcher');
+  fs.mkdirSync(profile, { recursive: true });
+  app.setPath('userData', profile);
+}
+
+// ---- what it remembers
+const NOTE = path.join(app.getPath('userData'), 'launcher.json'), FIRST = { dir: '', auto: !portable, limit: 0, close: portable ? 'quit' : 'ask', after: 'min', login: false, live: true, seen: '', scene: 'story', desk: true };
+let set = { ...FIRST }; try { const q = JSON.parse(fs.readFileSync(NOTE, 'utf8')); for (const k of Object.keys(FIRST)) if (typeof q[k] === typeof FIRST[k]) set[k] = q[k]; } catch { /* the first time */ }
+const keep = q => { set = { ...set, ...q }; try { fs.mkdirSync(path.dirname(NOTE), { recursive: true }); fs.writeFileSync(NOTE + '.tmp', JSON.stringify(set, null, 1)); fs.renameSync(NOTE + '.tmp', NOTE); } catch (x) { log('settings', x.message); } push(); };
+const LOG = path.join(app.getPath('userData'), 'launcher.log'), log = (...a) => { const l = new Date().toISOString() + ' ' + a.join(' ') + '\n'; try { if (fs.existsSync(LOG) && fs.statSync(LOG).size > 2e5) fs.renameSync(LOG, LOG + '.old'); fs.mkdirSync(path.dirname(LOG), { recursive: true }); fs.appendFileSync(LOG, l); } catch {} };
+
+// ---- the state of things
+const now = () => up.on || up.base, where = f => p => f.file(p), place = () => new Place(set.dir, where(up)); let win = null, tray = null, job = null, playing = 0, updated = '', quitting = false, again = '', ended = { n: 0, kind: '', why: '' };
+/** the game says itself that it is open, whoever opened it. 1: it is starting, or starting again; more: the number of its process */
+let since = 0; const knock = visit(GAME, p => { playing = p; push(); }, again => { if (quitting) return; if (again) { playing = 1; since = Date.now(); push(); } else closed(); }), closed = () => { cancelAfter(); playing = 0; push(); if (!up.busy) { up.phase = 'idle'; up.pick(); } void act.fresh().then(() => act.check()); }, watch = () => { void knock(); if (playing === 1 && Date.now() - since > 25e3) closed(); };
+const free = d => { try { let q = d; while (q && !fs.existsSync(q) && path.dirname(q) !== q) q = path.dirname(q); const s = fs.statfsSync(q); return s.bavail * s.bsize; } catch { return -1; } };
+const state = () => { const v = portable ? now().version : set.dir ? place().version : ''; return { portable, nativeFrame: WIN, place: { dir: set.dir, version: v, lost: !!set.dir && !v }, up: { ...up.state(), wait: v !== '' && v !== now().version }, need: total(now()), first: suggest(), playing: !!playing, updated, set: { ...set }, base: up.base.version, app: APP, ended, os: process.platform, job: job && { kind: job.kind, done: job.done, total: job.total, speed: job.speed, left: job.left, hold: job.hold, stage: job.stage } }; };
+let soon = 0; const push = () => { if (soon) return; soon = setTimeout(() => { soon = 0; if (win && !win.isDestroyed()) win.webContents.send('state', state()); }, 40); };
+const suggest = () => path.join(WIN ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs') : path.join(os.homedir(), 'Games'), 'Afterimage');
+/** a folder somebody chose: an empty one or one of ours is taken as it is, in any other the game gets a folder of its own */
+const fit = d => { d = path.resolve(d); try { if (fs.existsSync(path.join(d, 'files.txt')) || !fs.readdirSync(d).length) return d; } catch { return d; } return path.basename(d).toLowerCase() === 'afterimage' ? d : path.join(d, 'Afterimage'); };
+/** why a folder will not do. '' if it will */
+function wrong(d, size = total(now())) {
+  if (!d || !path.isAbsolute(d)) return 'path'; const r = path.relative(path.resolve(APP, '..', '..'), d); if (app.isPackaged && (r === '' || (!r.startsWith('..') && !path.isAbsolute(r)))) return 'inside'; const n = free(d); if (n >= 0 && n < size + 5e6) return 'full';
+  try { let q = d; while (!fs.existsSync(q)) { const o = path.dirname(q); if (o === q) return 'path'; q = o; } if (!fs.statSync(q).isDirectory()) return 'path'; const t = path.join(q, `.afterimage-${process.pid}`); fs.writeFileSync(t, ''); fs.rmSync(t); return ''; } catch { return 'write'; }
+}
+
+// ---- the work, one thing at a time, with a bar that tells the truth
+const rest = ms => new Promise(r => setTimeout(r, ms));
+async function work(kind, f) {
+  if (job || playing) return job ? 'busy' : 'open'; const j = job = { kind, stage: '', done: 0, total: 1, speed: 0, left: -1, hold: false, cancelled: false, marks: [], idle: 0 }; log(kind, 'begins'); push(); const tick = setInterval(() => { tell(); push(); }, 150);
+  const tell = () => { const t = Date.now(); if (j.hold) { j.marks = []; j.speed = 0; j.left = -1; return; } j.marks.push([t, j.done]); while (j.marks.length > 2 && t - j.marks[0][0] > 2500) j.marks.shift(); const [a, b] = j.marks[0]; if (t - a > 250) { j.speed = Math.max(0, (j.done - b) / (t - a) * 1000); j.left = j.speed > 0 ? (j.total - j.done) / j.speed : -1; } };
+  j.gate = async () => { while (j.hold && !j.cancelled) await rest(80); if (j.cancelled) throw new Error('cancelled'); };
+  let why = ''; try { if (await knock()) throw Object.assign(new Error('the game is open'), { why: 'open' }); await f(j); log(kind, 'done'); return ''; } catch (x) { log(kind, x.message); return why = x.why ? x.why : x.message === 'cancelled' ? 'cancelled' : x.message === 'net' ? 'net' : x.code === 'ENOSPC' ? 'full' : ['EACCES', 'EPERM', 'EBUSY', 'EROFS'].includes(x.code) ? 'write' : 'odd'; } finally { ended = { n: ended.n + 1, kind, why }; clearInterval(tick); if (job === j) job = null; up.hold = false; push(); }
+}
+const bar = j => (d, t) => { j.done = d; j.total = t || 1; };
+/** brings the installed game to the newest version there is on this disk */
+const sync = async (check, j, dir = set.dir) => {
+  j.stage = check ? 'check' : 'copy';
+  const target = new Place(dir, where(up)), from = target.version, manifest = now();
+  const written = await target.sync(manifest, { check, on: bar(j), gate: j.gate });
+  log(j.kind, from || 'new', '->', manifest.version, 'files written', written);
+  return written;
+};
+const act = {
+  async install(dir, o = {}) {
+    dir = fit(dir); const w = wrong(dir); if (w) return w; const was = fs.existsSync(dir), r = await work('install', async j => { await sync(true, j, dir); }); if (r) { if (r === 'cancelled') { await new Place(dir, where(up)).undo(now()).catch(() => {}); if (!was) try { fs.rmdirSync(dir); } catch {} } return r; } keep({ dir, desk: !!o.desk }); if (o.desk) act.link(); return '';
+  },
+  /** finds a game that is installed already */
+  find() { const L = [set.dir, suggest(), path.join(os.homedir(), 'Games', 'Afterimage')]; if (WIN) for (const c of 'CDEFGHIJKLMNOPQRSTUVWXYZ') for (const p of ['Afterimage', 'Games\\Afterimage', 'Program Files\\Afterimage']) L.push(`${c}:\\${p}`); return [...new Set(L)].filter(d => d && new Place(d, where(up)).version); },
+  async browse(from, title) { const r = await dialog.showOpenDialog(win, { title: title || 'Choose a folder', defaultPath: from && fs.existsSync(from) ? from : fs.existsSync(path.dirname(from || '')) ? path.dirname(from) : undefined, properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? '' : r.filePaths[0]; },
+  look: d => { const f = fit(d); return { dir: f, free: free(f), why: wrong(f) }; },
+  locate(d) { for (const q of [d, path.join(d, 'Afterimage')]) if (new Place(q, where(up)).version) { keep({ dir: q }); void act.fresh(); return true; } return false; },
+  repair: () => work('repair', async j => { const n = await sync(true, j); updated = n ? `repaired:${n}` : 'whole'; }),
+  /** the installed game is older than what is here (or newer, if a version had to be taken back) */
+  fresh: async () => { if (!set.dir || !place().version || place().version === now().version || playing || job) return ''; const to = now().version, r = await work('update', j => sync(false, j).then(() => {})); if (!r) updated = 'version:' + to; push(); return r; },
+  async move(dir) {
+    dir = fit(dir); const old = set.dir; if (path.resolve(dir) === path.resolve(old)) return 'same'; const rel = path.relative(old, dir); if (!rel.startsWith('..') && !path.isAbsolute(rel)) return 'inside'; const w = wrong(dir); if (w) return w;
+    const r = await work('move', async j => { await sync(true, j, dir); }); if (r) return r; keep({ dir }); await new Place(old, where(up)).remove().catch(x => log('move', x.message)); if (set.desk) act.link(); return '';
+  },
+  async remove(saves) { const r = await work('remove', async j => { await place().remove((n, t) => bar(j)(n, t)); if (saves) fs.rmSync(path.join(GAME, 'saves'), { recursive: true, force: true }); }); if (!r) { for (const f of links()) try { fs.rmSync(f, { force: true }); } catch {} keep({ dir: '' }); } return r; },
+  play(open) {
+    if (portable) return playBundled(open);
+    if (job) return 'busy'; if (playing > 1) { start(['--play']); return ''; } if (playing) return ''; if (!place().version) return 'lost'; start(['--play', '--dir=' + set.dir, ...(/^[a-z]{2,12}$/.test(open || '') && open !== 'story' ? ['--open=' + open] : [])]); playing = 1; since = Date.now(); push(); afterPlay(); return '';
+  },
+  hold(on) { if (job) { job.hold = !!on; up.hold = !!on; push(); } }, cancel() { if (job) { job.cancelled = true; job.hold = false; up.hold = false; if (job.stop) job.stop(); } },
+  /** looks for a newer version. When it may, it fetches it, too */
+  async check(get = set.auto) {
+    if (job || playing || up.busy || again) return up.phase;
+    if (up.phase !== 'ready') {
+      up.limit = set.limit * 1048576;
+      // A lock or 404 also returns "none". Don't reuse a previous manifest in that case.
+      up.version = '';
+      up.notes = [];
+      const q = up.start(true);
+      push();
+      await q;
+      log('Check', up.running, 'signed feed', up.version || 'unknown', up.phase, up.why);
+      push();
+      if (up.phase !== 'found' || !get) return up.phase;
+    }
+    const r = await work('update', async j => {
+      if (up.phase !== 'ready') {
+        j.stage = 'load';
+        j.stop = () => up.stop();
+        const t = setInterval(() => bar(j)(up.done, up.total), 100);
+        try { await up.start(); } finally { clearInterval(t); }
+        if (j.cancelled) throw new Error('cancelled');
+        if (up.phase !== 'ready') throw new Error('net');
+        bar(j)(up.total, up.total);
+      }
+      const expected = up.version;
+      again = up.apply();
+      if (!again || up.running !== expected) throw new Error('Could not activate ' + expected);
+      log('Launcher updated to', up.running);
+      if (set.dir && place().version) await sync(false, j);
+    });
+    if (r) { if (again) scheduleRenew(1200); up.phase = r === 'cancelled' ? 'found' : 'fail'; push(); return r === 'cancelled' ? r : 'fail'; } /* Leave the last frame of the progress bar on screen. */ scheduleRenew(950); return 'done';
+  },
+  auto(on) { keep({ auto: !!on }); if (on) void act.check(true); }, set(k, v) { if (!(k in FIRST) || typeof v !== typeof FIRST[k] || k === 'dir') return; keep({ [k]: v }); if (k === 'login') app.setLoginItemSettings({ openAtLogin: v, args: ['--hidden'] }); if (k === 'limit') up.limit = v * 1048576; if (k === 'auto' && v) void act.check(true); },
+  folder(what) {
+    const p = { game: set.dir, saves: path.join(GAME, 'saves'), log: LOG, app: path.dirname(process.execPath) }[what];
+    if (!p) return;
+    if (what === 'saves') fs.mkdirSync(p, { recursive: true });
+    if (what !== 'log') { void shell.openPath(p); return; }
+    if (portable && !fs.existsSync(p)) {
+      // The log may have been cleared since this window opened.
+      log('Portable launcher', now().version);
+      if (!fs.existsSync(p)) { void shell.openPath(path.dirname(p)); return; }
+    }
+    shell.showItemInFolder(p);
+  },
+  link() { if (!WIN) return false; try { return links().slice(0, 1).every(f => shell.writeShortcutLink(f, 'create', { target: process.execPath, args: '--play' + (set.dir ? ` --dir="${set.dir}"` : ''), description: 'Afterimage: The Girl Who Remembers Tomorrow', icon: process.execPath, iconIndex: 0, appUserModelId: 'afterimage.tomorrow' })); } catch (x) { log('shortcut', x.message); return false; } },
+  told() { updated = ''; push(); }, size: () => up.used(), clean() { const n = up.used(); up.clear(); push(); return n; }, open: u => { if (/^https:\/\//.test(u)) void shell.openExternal(u); }, min: () => { cancelAfter(); minimise(); }, hide: () => hide(), quit: () => quit(), fine: () => up.fine('window'), close(how) { if (how) keep({ close: how }); (how || set.close) === 'tray' ? hide() : quit(); },
+};
+const links = () => [path.join(app.getPath('desktop'), 'Afterimage.lnk')];
+const start = a => { const p = spawn(process.execPath, [...(app.isPackaged ? [] : [app.getAppPath()]), ...a, ...process.argv.filter(x => x === '--no-sandbox' || x === '--windowed')], { detached: true, stdio: 'ignore' }); p.on('error', x => log('start', x.message)); p.unref(); return p; };
+let pendingQuit = false;
+function playBundled(section) {
+  if (playing) return '';
+  const extra = ['figures', 'joke', 'cut', 'doctor', 'resume', 'load', 'studio', 'shop', 'gallery', 'settings'].includes(section) ? ['--open=' + section] : [];
+  log('Game start', extra.length ? section : 'story');
+  const child = start(['--play', ...extra]);
+  playing = child.pid || 1;
+  push();
+  minimise();
+  // 'close' also follows spawn failure. No process polling or fixed launch delay.
+  child.once('close', (code, signal) => {
+    log('Game exit', signal ? 'signal ' + signal : 'code ' + code);
+    playing = 0;
+    if (pendingQuit) { quit(); return; }
+    push();
+    show();
+    if (code !== 0) dialog.showErrorBox('Afterimage', 'The game closed unexpectedly. Try starting it again. You can find the launcher log under News & tools → Troubleshooting log.');
+  });
+  return '';
+}
+/** a new launcher came with the new version: it is put in place when nobody is in the middle of something */
+let renewTimer;
+function scheduleRenew(delay) {
+  clearTimeout(renewTimer);
+  renewTimer = setTimeout(renew, delay);
+}
+function renew() {
+  if (!again || quitting) return;
+  // A launch or repair may have started while the progress bar was completing.
+  if (job || playing) { scheduleRenew(1000); return; }
+  updated = 'version:' + up.running;
+  push();
+  const how = again; again = ''; if (how === 'all') { app.releaseSingleInstanceLock(); app.relaunch({ args: [...process.argv.slice(1).filter(a => a !== '--hidden' && a !== '--minimised' && !a.startsWith('--updated')), '--updated=' + up.running, ...(win && win.isMinimized() ? ['--minimised'] : win && win.isVisible() ? [] : ['--hidden'])] }); quitting = true; app.exit(0); } else if (win) win.webContents.reloadIgnoringCache(); }
+
+// ---- the window: no frame, round corners, and the size of a sheet of paper on any screen
+const W = 1280, H = 720, EDGE = WIN ? 0 : 18; let k = 1; const measure = () => { const a = screen.getPrimaryDisplay().workAreaSize; k = Math.min((a.width - 8) / (W + EDGE * 2), (a.height - 4) / (H + EDGE * 2), Math.max(1, Math.min(a.width / 1920, a.height / 1040))); return k; };
+function open(quiet) {
+  measure(); win = new BrowserWindow({ width: Math.round((W + EDGE * 2) * k), height: Math.round((H + EDGE * 2) * k), frame: false, transparent: !WIN, backgroundColor: WIN ? '#100f18' : '#00000000', hasShadow: WIN, thickFrame: WIN, minimizable: true, resizable: false, maximizable: false, fullscreenable: false, show: false, center: true, title: 'Afterimage Launcher', icon: path.join(APP, WIN ? 'icon.ico' : 'icon.png'), webPreferences: { preload: path.join(__dirname, 'launch-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, zoomFactor: k } });
+  win.removeMenu(); win.webContents.on('did-finish-load', () => { win.webContents.setZoomFactor(k); void win.webContents.setVisualZoomLevelLimits(1, 1); }); win.once('ready-to-show', () => {
+    if (quiet && tray) return;
+    if (process.argv.includes('--minimised') || quiet) { win.showInactive(); minimise(); }
+    else win.show();
+  });
+  win.on('restore', cancelAfter);
+  win.on('minimize', cancelAfter); win.webContents.on('before-input-event', (e, i) => { if (i.type === 'keyDown' && (i.control || i.meta) && ['+', '-', '=', '0', 'r', 'R'].includes(i.key)) e.preventDefault(); });
+  win.webContents.setWindowOpenHandler(({ url }) => { act.open(url); return { action: 'deny' }; }); win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://game/launcher.html')) e.preventDefault(); }); win.webContents.on('render-process-gone', (_, d) => { log('window', d.reason); if (d.reason !== 'clean-exit') win.reload(); });
+  win.webContents.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument && d.url.startsWith('app://game/')) up.begin('window'); }); win.on('close', e => { if (quitting) return; e.preventDefault(); if (set.close === 'ask') { show(); win.webContents.send('ask', 'close'); } else act.close(); });
+  win.on('closed', () => { cancelAfter(); win = null; }); void win.loadURL('app://game/launcher.html');
+}
+// Minimise is a native taskbar action. Hiding belongs to the explicit tray preference.
+let launchTimer;
+function cancelAfter() { clearTimeout(launchTimer); launchTimer = undefined; }
+function minimise() {
+  if (!win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return;
+  win.minimize();
+}
+function afterPlay() {
+  cancelAfter();
+  const how = set.after;
+  if (how === 'stay') return;
+  launchTimer = setTimeout(() => {
+    launchTimer = undefined;
+    if (!playing || quitting || set.after !== how) return;
+    if (how === 'min') minimise();
+    else if (how === 'tray') hide();
+    else if (how === 'quit') quit();
+  }, how === 'quit' ? 1500 : 650);
+}
+function show() {
+  cancelAfter();
+  if (!win || win.isDestroyed()) { open(); return; }
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+}
+function hide() {
+  cancelAfter();
+  if (tray && win && !win.isDestroyed()) win.hide();
+  else minimise();
+}
+function quit() {
+  if (portable && playing) { pendingQuit = true; win?.hide(); return; }
+  quitting = true; cancelAfter(); clearTimeout(renewTimer);
+  if (job) job.cancelled = true;
+  app.quit();
+}
+function seat() { try { tray = new Tray(nativeImage.createFromPath(path.join(APP, WIN ? 'icon.ico' : 'icon.png')).resize(WIN ? {} : { width: 22, height: 22 })); tray.setToolTip('Afterimage Launcher'); tray.on('click', show); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open', click: show }, { label: 'Start game', click: () => { if (act.play()) show(); } }, { label: 'Check for updates', click: () => { show(); void act.check(); } }, { type: 'separator' }, { label: 'Quit', click: quit }])); } catch (x) { log('tray', x.message); tray = null; } }
+
+// ---- called by the uninstaller: takes the game away without a window
+async function cleanup() { try { if (set.dir) await place().remove(); if (process.argv.includes('--saves')) fs.rmSync(GAME, { recursive: true, force: true }); else fs.rmSync(path.join(GAME, 'updates'), { recursive: true, force: true }); for (const f of links()) fs.rmSync(f, { force: true }); app.setLoginItemSettings({ openAtLogin: false, args: ['--hidden'] }); fs.rmSync(NOTE, { force: true }); fs.rmSync(LOG, { force: true }); fs.rmSync(LOG + '.old', { force: true }); } catch (x) { log('cleanup', x.message); } app.exit(0); }
+
+if (process.argv.includes('--cleanup')) { /* no picture and no line are needed, so nothing starts beside it that could still hold the program when it is thrown away */ app.commandLine.appendSwitch('in-process-gpu'); app.commandLine.appendSwitch('enable-features', 'NetworkServiceInProcess2'); app.whenReady().then(cleanup); } else if (!app.requestSingleInstanceLock()) app.quit(); else {
+  ipcMain.on('state', e => { e.returnValue = state(); }); ipcMain.handle('do', async (_, what, ...a) => { try { if (portable) {
+    if (!['min','close','quit','fine','play','folder','set','told'].includes(what)) return null;
+    if (what === 'set' && !['scene','live','seen'].includes(a[0])) return null;
+    if (what === 'folder' && !['saves','log'].includes(a[0])) return null;
+    if (what === 'close') return quit();
+  }
+  if (!Object.hasOwn(act, what)) return null; return (await act[what](...a)) ?? null; } catch (x) { log(what, x.message); return 'odd'; } });
+  app.on('second-instance', () => { pendingQuit = false; show(); }); app.on('window-all-closed', () => app.quit()); app.on('before-quit', e => {
+    if (portable && playing) { e.preventDefault(); pendingQuit = true; win?.hide(); return; }
+    quitting = true;
+  });
+  app.whenReady().then(async () => {
+    if (portable) {
+      log('Portable launcher', now().version);
+      protocol.handle('app', serve(p => up.file(p || 'launcher.html')));
+      open(false);
+      return;
+    }
+    log('Installed launcher', up.running, 'game', place().version || 'not installed');
+    if (process.argv.includes('--login')) act.set('login', true); const u = process.argv.find(a => a.startsWith('--updated=')); if (u) updated = 'version:' + u.slice(10); protocol.handle('app', serve(p => up.file(p || 'launcher.html'))); await knock(); seat(); open(process.argv.includes('--hidden')); setInterval(watch, 700); await rest(900); await act.fresh(); await act.check(); setInterval(() => act.check(), 18e5);
+  });
+}
