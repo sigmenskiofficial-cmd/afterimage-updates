@@ -1,0 +1,3 @@
+const { contextBridge, ipcRenderer: ipc } = require('electron');
+contextBridge.exposeInMainWorld('afterimageHost', { get: k => ipc.sendSync('get', k), set: (k, v) => { if (!ipc.sendSync('set', k, v)) throw new Error('disk'); }, del: k => { ipc.sendSync('del', k); }, quit: () => ipc.send('quit'), full: on => ipc.invoke('full', on), achieve: id => ipc.send('achieve', id), note: t => { ipc.sendSync('note', t); },
+  update: { state: () => ipc.sendSync('up', 'state'), start: () => ipc.sendSync('up', 'start'), fine: () => ipc.sendSync('up', 'fine'), apply: () => ipc.sendSync('up', 'apply') } });
